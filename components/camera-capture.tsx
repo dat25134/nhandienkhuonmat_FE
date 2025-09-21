@@ -24,15 +24,19 @@ export function CameraCapture({
   const [isStreamActive, setIsStreamActive] = useState(false)
   const [capturedImage, setCapturedImage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [isInitialized, setIsInitialized] = useState(false)
 
   const startCamera = useCallback(async () => {
+    if (isInitialized) return // Prevent multiple initializations
+    
     try {
       setError(null)
       const mediaStream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          width: { ideal: 1280, min: 640 },
+          height: { ideal: 720, min: 480 },
           facingMode: "user",
+          frameRate: { ideal: 30, max: 60 }
         },
       })
 
@@ -40,18 +44,20 @@ export function CameraCapture({
         videoRef.current.srcObject = mediaStream
         setStream(mediaStream)
         setIsStreamActive(true)
+        setIsInitialized(true)
       }
     } catch (err) {
       console.error("Error accessing camera:", err)
       setError("Không thể truy cập camera. Vui lòng kiểm tra quyền truy cập.")
     }
-  }, [])
+  }, [isInitialized])
 
   const stopCamera = useCallback(() => {
     if (stream) {
       stream.getTracks().forEach((track) => track.stop())
       setStream(null)
       setIsStreamActive(false)
+      setIsInitialized(false)
     }
   }, [stream])
 
@@ -81,17 +87,29 @@ export function CameraCapture({
     setCapturedImage(null)
   }, [])
 
+  // Add video event handlers for better stability
+  const handleVideoLoadedMetadata = useCallback(() => {
+    if (videoRef.current) {
+      videoRef.current.play().catch(console.error)
+    }
+  }, [])
+
+  const handleVideoError = useCallback(() => {
+    setError("Lỗi phát video. Vui lòng thử lại.")
+    setIsStreamActive(false)
+  }, [])
+
   useEffect(() => {
     startCamera()
     return () => stopCamera()
-  }, [startCamera, stopCamera])
+  }, []) // Remove dependencies to prevent infinite loop
 
   return (
     <Card className={`p-6 ${className}`}>
       <div className="space-y-4">
-        <div className="relative bg-muted rounded-lg overflow-hidden aspect-video">
+        <div className="relative bg-muted rounded-lg overflow-hidden">
           {error ? (
-            <div className="flex items-center justify-center h-full text-destructive">
+            <div className="flex items-center justify-center min-h-[300px] text-destructive">
               <div className="text-center">
                 <Camera className="h-12 w-12 mx-auto mb-2 opacity-50" />
                 <p className="text-sm">{error}</p>
@@ -101,8 +119,8 @@ export function CameraCapture({
               </div>
             </div>
           ) : capturedImage && showPreview ? (
-            <div className="relative h-full">
-              <img src={capturedImage || "/placeholder.svg"} alt="Captured" className="w-full h-full object-cover" />
+            <div className="relative">
+              <img src={capturedImage || "/placeholder.svg"} alt="Captured" className="w-full h-auto max-h-[70vh] object-contain" />
               <div className="absolute inset-0 bg-black/20 flex items-center justify-center">
                 <div className="bg-white/90 rounded-lg p-2">
                   <p className="text-sm font-medium text-foreground">Ảnh đã chụp</p>
@@ -111,7 +129,19 @@ export function CameraCapture({
             </div>
           ) : (
             <>
-              <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+              <video 
+                ref={videoRef} 
+                autoPlay 
+                playsInline 
+                muted 
+                className="w-full h-auto max-h-[70vh] object-contain"
+                style={{ 
+                  transform: 'scaleX(-1)', // Mirror the video
+                  transition: 'none' // Prevent CSS transitions that might cause flicker
+                }}
+                onLoadedMetadata={handleVideoLoadedMetadata}
+                onError={handleVideoError}
+              />
               {/* Face detection overlay */}
               <div className="absolute inset-0 pointer-events-none">
                 <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2">
