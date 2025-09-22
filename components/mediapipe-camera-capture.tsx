@@ -23,6 +23,8 @@ interface MediaPipeCameraCaptureProps {
   showMesh?: boolean
   meshStyle?: "detailed" | "simple" | "ultra-smooth"
   resetKey?: number
+  mode?: "training" | "checkin"
+  minIntervalMs?: number
 }
 
 interface CapturedImages {
@@ -39,6 +41,8 @@ export function MediaPipeCameraCapture({
   showMesh = true,
   meshStyle = "ultra-smooth",
   resetKey = 0,
+  mode = "training",
+  minIntervalMs = 1500,
 }: MediaPipeCameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
@@ -60,12 +64,18 @@ export function MediaPipeCameraCapture({
   const countdownRef = useRef<{ tag: "front" | "left" | "right" | null; startMs: number } | null>(null)
   const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null)
   const lastNoseRef = useRef<{ x: number; y: number } | null>(null)
+  const lastShotMsRef = useRef(0)
+  const facePresentRef = useRef(false)
+  const absentFramesRef = useRef(0)
+  const hasSentForPresenceRef = useRef(false)
   const [pendingCapture, setPendingCapture] = useState<{ tag: "front" | "left" | "right"; data: string } | null>(null)
   
   // MediaPipe variables
   const meshRef = useRef<any>(null)
   const cameraRef = useRef<any>(null)
   const isInitializedRef = useRef(false)
+  const isMountedRef = useRef(false)
+  const isLoadingRef = useRef(false)
 
   // Face detection parameters
   const FRONT_THR = 0.05
@@ -301,6 +311,7 @@ export function MediaPipeCameraCapture({
 
   // MediaPipe results handler
   const onResults = useCallback((results: any) => {
+    if (!isMountedRef.current) return
     if (!overlayRef.current || !frameCanvasRef.current || !videoRef.current) return
 
     const overlay = overlayRef.current
@@ -588,6 +599,41 @@ export function MediaPipeCameraCapture({
       setCountdownDisplay(null)
     }
 
+    // Checkin mode: continuous front capture without countdown (throttled)
+    if (mode === 'checkin') {
+      const now = Date.now()
+      // Accept any detectable face pose (front or side) to maximize recall at entry
+      const faceReady = (qFront || qSide) && isStable
+      if (faceReady) {
+        // Mark presence block
+        if (!facePresentRef.current) {
+          facePresentRef.current = true
+          hasSentForPresenceRef.current = false
+          absentFramesRef.current = 0
+        }
+        // Send once per presence block, also respect a small throttle for safety
+        if (!isCapturing && !hasSentForPresenceRef.current && now - lastShotMsRef.current >= minIntervalMs) {
+          lastShotMsRef.current = now
+          hasSentForPresenceRef.current = true
+          // Determine angle label for payload: front if facing, else map yaw sign
+          const angleTag: 'front' | 'left' | 'right' = Math.abs(yaw) <= FRONT_THR ? 'front' : (yaw >= YAW_THR ? 'left' : 'right')
+          snapshot(angleTag, box, eyeFrac, faceRatio)
+          setStatus('Đang quét – phát hiện khuôn mặt, đang gửi nhận diện…')
+        }
+      } else {
+        if (facePresentRef.current) {
+          absentFramesRef.current += 1
+          if (absentFramesRef.current > 15) { // ~0.5s không thấy mặt → coi như rời khỏi khung
+            facePresentRef.current = false
+            hasSentForPresenceRef.current = false
+            absentFramesRef.current = 0
+          }
+        }
+        setStatus('Đang quét – vui lòng lại gần camera')
+      }
+      return
+    }
+
     // FRONT capture
     if (!hasCapturedRef.current.front) {
       if (qFront && Math.abs(yaw) <= FRONT_THR && isStable) {
@@ -690,12 +736,19 @@ export function MediaPipeCameraCapture({
 
   // Initialize everything
   useEffect(() => {
+    isMountedRef.current = true
     const init = async () => {
-      await startCamera()
-      await initFaceMesh()
+      if (isLoadingRef.current) return
+      isLoadingRef.current = true
+      try {
+        await startCamera()
+        await initFaceMesh()
+      } finally {
+        isLoadingRef.current = false
+      }
       resizeOverlay()
     }
-    
+
     init()
     
     // Add video event listener for resize
@@ -709,6 +762,7 @@ export function MediaPipeCameraCapture({
     
     window.addEventListener('resize', resizeOverlay)
     return () => {
+      isMountedRef.current = false
       window.removeEventListener('resize', resizeOverlay)
       if (videoRef.current) {
         videoRef.current.removeEventListener('loadedmetadata', handleVideoLoadedMetadata)
@@ -717,8 +771,13 @@ export function MediaPipeCameraCapture({
         stream.getTracks().forEach(track => track.stop())
       }
       if (cameraRef.current) {
-        cameraRef.current.stop()
+        try { cameraRef.current.stop() } catch {}
       }
+      if (meshRef.current?.close) {
+        try { meshRef.current.close() } catch {}
+      }
+      meshRef.current = null
+      isInitializedRef.current = false
     }
   }, [])
 
@@ -803,8 +862,8 @@ export function MediaPipeCameraCapture({
           )}
         </div>
 
-        {/* Captured images preview */}
-        {Object.values(capturedImages).some(img => img) && (
+        {/* Captured images preview (training only) */}
+        {mode === 'training' && Object.values(capturedImages).some(img => img) && (
           <div className="grid grid-cols-3 gap-2">
             {(['front', 'left', 'right'] as const).map((angle) => (
               <div key={angle} className="relative">

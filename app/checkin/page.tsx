@@ -31,46 +31,16 @@ export default function CheckinPage() {
     setResult(null)
 
     try {
-      // Simulate API call to Python backend for face recognition
-      // In real implementation, this would call your Python API endpoint
-      await fetch("/api/recognize", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          image: imageData,
-          angle: angle,
-          timestamp: new Date().toISOString(),
-        }),
-      })
-
-      // Simulate response for demo purposes
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-
-      // Mock successful recognition
-      const mockResult: RecognitionResult = {
-        success: true,
-        delegate: {
-          id: "DEL001",
-          name: "Nguyễn Văn An",
-          organization: "Công ty ABC",
-          position: "Giám đốc",
-          avatar: "/professional-headshot.png",
-        },
-        confidence: 0.95,
-        message: "Chào mừng bạn đến với hội nghị!",
+      // TEMP: Block API calls and log payload for inspection
+      const payload = {
+        angle,
+        timestamp: new Date().toISOString(),
+        imageBytes: imageData?.length || 0,
       }
-
-      setResult(mockResult)
-      if (mockResult.success) {
-        setShowWelcome(true)
-        // Auto hide welcome message after 5 seconds
-        setTimeout(() => {
-          setShowWelcome(false)
-          setResult(null)
-        }, 5000)
-      }
+      // eslint-disable-next-line no-console
+      console.log("[CHECKIN] Payload to /api/recognize (blocked):", payload)
+      // Optionally, you can uncomment below to test a single mock result
+      // setResult({ success: true, delegate: { id: "DEMO", name: "Demo", organization: "", position: "" }, confidence: 0.9, message: "Demo" })
     } catch (error) {
       console.error("Recognition error:", error)
       setResult({
@@ -104,7 +74,7 @@ export default function CheckinPage() {
                   <User className="h-5 w-5" />
                   Camera nhận diện
                 </CardTitle>
-                <CardDescription>Đặt khuôn mặt vào khung hình và đợi hệ thống tự động chụp khi viền chuyển sang xanh</CardDescription>
+              <CardDescription>Đặt khuôn mặt vào khung hình. Hệ thống sẽ quét liên tục và tự động gửi ảnh về backend để nhận diện.</CardDescription>
               </CardHeader>
               <CardContent>
                 <MediaPipeCameraCapture 
@@ -113,6 +83,8 @@ export default function CheckinPage() {
                   isCapturing={isProcessing}
                   showMesh={true}
                   meshStyle="ultra-smooth"
+                  mode="checkin"
+                  minIntervalMs={1200}
                 />
               </CardContent>
             </Card>
