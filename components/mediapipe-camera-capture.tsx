@@ -84,12 +84,11 @@ export function MediaPipeCameraCapture({
   useEffect(() => {
     const loadMediaPipe = async () => {
       if (window.FaceMesh && window.drawingUtils) {
-        console.log('MediaPipe already loaded')
         return
       }
 
       try {
-        console.log('Loading MediaPipe scripts...')
+        
         // Load MediaPipe scripts
         const scripts = [
           'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js',
@@ -103,17 +102,12 @@ export function MediaPipeCameraCapture({
           script.async = true
           document.head.appendChild(script)
           await new Promise((resolve, reject) => {
-            script.onload = () => {
-              console.log('Loaded script:', src)
-              resolve(true)
-            }
+            script.onload = () => { resolve(true) }
             script.onerror = reject
           })
         }
         
-        console.log('All MediaPipe scripts loaded successfully')
-        console.log('FaceMesh available:', !!window.FaceMesh)
-        console.log('drawingUtils available:', !!window.drawingUtils)
+        
       } catch (err) {
         console.error('Error loading MediaPipe:', err)
         setError('Không thể tải MediaPipe. Vui lòng thử lại.')
@@ -287,12 +281,7 @@ export function MediaPipeCameraCapture({
       return
     }
 
-    console.log('onResults called', { 
-      meshEnabled, 
-      drawingUtils: !!window.drawingUtils, 
-      FaceMesh: !!window.FaceMesh,
-      landmarks: results.multiFaceLandmarks?.length 
-    })
+    
 
     // Get video dimensions
     const videoWidth = video.videoWidth || 720
@@ -331,7 +320,7 @@ export function MediaPipeCameraCapture({
 
     // Draw face mesh tessellation
     if (meshEnabled) {
-      console.log('Drawing mesh tessellation...', { landmarks: landmarks.length, meshEnabled })
+      
       
         if (window.drawingUtils && window.FaceMesh) {
           // Use MediaPipe drawing utils with enhanced tessellation
@@ -419,7 +408,7 @@ export function MediaPipeCameraCapture({
           }
         } else {
           // Fallback: Vẽ mesh tessellation vừa phải
-          console.log('Using tessellation fallback mesh drawing')
+          
           
           // Vẽ face outline
           const faceOutlinePoints = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
@@ -531,14 +520,7 @@ export function MediaPipeCameraCapture({
     setQHold(newQHold)
 
     // Debug log chi tiết để kiểm tra QHold
-    if (Math.random() < 0.5) { // Tăng lên 50% để debug
-      console.log(`🔍 Debug - Angle: ${currentAngle}`)
-      console.log(`📊 Values - EyeFrac: ${eyeFrac.toFixed(3)}, FaceRatio: ${faceRatio.toFixed(3)}`)
-      console.log(`🎯 Thresholds - ProxThr: ${proxThr.toFixed(3)}, FaceThr: ${faceThr.toFixed(3)}`)
-      console.log(`✅ Quality - QNow: ${qNow}, OldQHold: ${qHold}, NewQHold: ${newQHold}/${need}`)
-      console.log(`🟢 Ready: ${newQHold >= need ? 'YES' : 'NO'}`)
-      console.log(`📈 EyeFrac >= ProxThr: ${eyeFrac >= proxThr}, FaceRatio >= FaceThr: ${faceRatio >= faceThr}`)
-    }
+    
 
     // Draw guidance border
     ctx.lineWidth = 2
