@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { CameraCapture } from "@/components/camera-capture"
+import { MediaPipeCameraCapture } from "@/components/mediapipe-camera-capture"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -26,7 +26,7 @@ export default function CheckinPage() {
   const [result, setResult] = useState<RecognitionResult | null>(null)
   const [showWelcome, setShowWelcome] = useState(false)
 
-  const handleCapture = async (imageData: string) => {
+  const handleCapture = async (imageData: string, angle: "front" | "left" | "right") => {
     setIsProcessing(true)
     setResult(null)
 
@@ -40,6 +40,7 @@ export default function CheckinPage() {
         },
         body: JSON.stringify({
           image: imageData,
+          angle: angle,
           timestamp: new Date().toISOString(),
         }),
       })
@@ -103,10 +104,16 @@ export default function CheckinPage() {
                   <User className="h-5 w-5" />
                   Camera nhận diện
                 </CardTitle>
-                <CardDescription>Đặt khuôn mặt vào khung hình tròn và nhấn chụp ảnh</CardDescription>
+                <CardDescription>Đặt khuôn mặt vào khung hình và đợi hệ thống tự động chụp khi viền chuyển sang xanh</CardDescription>
               </CardHeader>
               <CardContent>
-                <CameraCapture onCapture={handleCapture} isCapturing={isProcessing} showPreview={false} />
+                <MediaPipeCameraCapture 
+                  onCapture={handleCapture} 
+                  currentAngle="front"
+                  isCapturing={isProcessing}
+                  showMesh={true}
+                  meshStyle="ultra-smooth"
+                />
               </CardContent>
             </Card>
 
@@ -191,19 +198,19 @@ export default function CheckinPage() {
                     <div className="bg-accent text-accent-foreground rounded-full w-6 h-6 flex items-center justify-center text-sm font-medium">
                       1
                     </div>
-                    <p className="text-sm">Đứng trước camera, đặt khuôn mặt vào khung hình tròn</p>
+                    <p className="text-sm">Đứng trước camera, đặt khuôn mặt vào khung hình</p>
                   </div>
                   <div className="flex items-start gap-3">
                     <div className="bg-accent text-accent-foreground rounded-full w-6 h-6 flex items-center justify-center text-sm font-medium">
                       2
                     </div>
-                    <p className="text-sm">Nhấn nút &quot;Chụp ảnh&quot; để bắt đầu nhận diện</p>
+                    <p className="text-sm">Nhìn thẳng vào camera và đợi viền chuyển sang màu xanh</p>
                   </div>
                   <div className="flex items-start gap-3">
                     <div className="bg-accent text-accent-foreground rounded-full w-6 h-6 flex items-center justify-center text-sm font-medium">
                       3
                     </div>
-                    <p className="text-sm">Đợi hệ thống xử lý và hiển thị kết quả</p>
+                    <p className="text-sm">Hệ thống sẽ tự động chụp và xử lý nhận diện</p>
                   </div>
                 </CardContent>
               </Card>

@@ -3,7 +3,7 @@
 import type React from "react"
 
 import { useState } from "react"
-import { CameraCapture } from "@/components/camera-capture"
+import { MediaPipeCameraCapture } from "@/components/mediapipe-camera-capture"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -72,25 +72,29 @@ export default function TrainingPage() {
   const completedSteps = trainingSteps.filter((step) => step.completed).length
   const progress = (completedSteps / trainingSteps.length) * 100
 
-  const handleCapture = async (imageData: string) => {
+  const handleCapture = async (imageData: string, angle: "front" | "left" | "right") => {
     setIsProcessing(true)
 
     try {
       // Simulate processing time
-      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await new Promise((resolve) => setTimeout(resolve, 1000))
 
-      // Update current step with captured image
-      const updatedSteps = [...trainingSteps]
-      updatedSteps[currentStep] = {
-        ...updatedSteps[currentStep],
-        completed: true,
-        imageData,
-      }
-      setTrainingSteps(updatedSteps)
+      // Find the step by angle
+      const stepIndex = trainingSteps.findIndex(step => step.angle === angle)
+      if (stepIndex !== -1) {
+        const updatedSteps = [...trainingSteps]
+        updatedSteps[stepIndex] = {
+          ...updatedSteps[stepIndex],
+          completed: true,
+          imageData,
+        }
+        setTrainingSteps(updatedSteps)
 
-      // Move to next step if available
-      if (currentStep < trainingSteps.length - 1) {
-        setCurrentStep(currentStep + 1)
+        // Auto-advance to next incomplete step
+        const nextIncompleteStep = updatedSteps.findIndex(step => !step.completed)
+        if (nextIncompleteStep !== -1) {
+          setCurrentStep(nextIncompleteStep)
+        }
       }
     } catch (error) {
       console.error("Training capture error:", error)
@@ -294,7 +298,13 @@ export default function TrainingPage() {
                   <CardDescription>{trainingSteps[currentStep]?.description}</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <CameraCapture onCapture={handleCapture} isCapturing={isProcessing} showPreview={false} />
+                  <MediaPipeCameraCapture 
+                    onCapture={handleCapture} 
+                    currentAngle={trainingSteps[currentStep]?.angle || "front"}
+                    isCapturing={isProcessing}
+                    showMesh={true}
+                    meshStyle="ultra-smooth"
+                  />
                   <div className="flex justify-between mt-4">
                     <Button
                       variant="outline"
