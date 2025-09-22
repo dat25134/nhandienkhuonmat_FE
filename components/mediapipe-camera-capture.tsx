@@ -57,6 +57,9 @@ export function MediaPipeCameraCapture({
   const [meshEnabled] = useState(showMesh)
   const [currentMeshStyle] = useState(meshStyle)
   const hasCapturedRef = useRef<{ front: boolean; left: boolean; right: boolean }>({ front: false, left: false, right: false })
+  const countdownRef = useRef<{ tag: "front" | "left" | "right" | null; startMs: number } | null>(null)
+  const [countdownDisplay, setCountdownDisplay] = useState<number | null>(null)
+  const lastNoseRef = useRef<{ x: number; y: number } | null>(null)
   const [pendingCapture, setPendingCapture] = useState<{ tag: "front" | "left" | "right"; data: string } | null>(null)
   
   // MediaPipe variables
@@ -345,6 +348,8 @@ export function MediaPipeCameraCapture({
     const landmarks = results.multiFaceLandmarks && results.multiFaceLandmarks[0]
     if (!landmarks) {
       setStatus('Không thấy khuôn mặt')
+      countdownRef.current = null
+      setCountdownDisplay(null)
       return
     }
 
@@ -522,6 +527,7 @@ export function MediaPipeCameraCapture({
     const faceRatio = (box.w * box.h) / (displayWidth * displayHeight)
     const eyeFrac = Math.abs(landmarks[263].x - landmarks[33].x)
     const yaw = simpleYaw(landmarks)
+    const nose = landmarks[1]
     
     // Adjust box coordinates for overlay positioning
     const adjustedBox = {
@@ -554,51 +560,94 @@ export function MediaPipeCameraCapture({
     ctx.strokeStyle = anyReady ? 'rgba(34,197,94,0.95)' : 'rgba(245,158,11,0.95)'
     ctx.strokeRect(adjustedBox.x, adjustedBox.y, adjustedBox.w, adjustedBox.h)
 
+    // Motion check (normalized movement of nose between frames)
+    const MOTION_THR = 0.010 // smaller = stricter (approx 1% of frame)
+    let isStable = true
+    if (lastNoseRef.current) {
+      const dx = Math.abs(nose.x - lastNoseRef.current.x)
+      const dy = Math.abs(nose.y - lastNoseRef.current.y)
+      const dist = Math.hypot(dx, dy)
+      isStable = dist <= MOTION_THR
+    }
+    lastNoseRef.current = { x: nose.x, y: nose.y }
+
+    // Countdown handling helper
+    const COUNTDOWN_SEC = 3
+    const ensureCountdown = (tag: "front" | "left" | "right") => {
+      const now = Date.now()
+      if (!countdownRef.current || countdownRef.current.tag !== tag) {
+        countdownRef.current = { tag, startMs: now }
+      }
+      const elapsed = (now - countdownRef.current.startMs) / 1000
+      const remain = Math.max(0, Math.ceil(COUNTDOWN_SEC - elapsed))
+      setCountdownDisplay(remain > 0 ? remain : null)
+      return elapsed >= COUNTDOWN_SEC
+    }
+    const resetCountdown = () => {
+      countdownRef.current = null
+      setCountdownDisplay(null)
+    }
+
     // FRONT capture
     if (!hasCapturedRef.current.front) {
-      if (qFront && Math.abs(yaw) <= FRONT_THR) {
+      if (qFront && Math.abs(yaw) <= FRONT_THR && isStable) {
+        const ready = ensureCountdown('front')
         setFrontHold(prev => {
           const next = prev + 1
-          if (next >= HOLD_FR) { snapshot('front', box, eyeFrac, faceRatio); return 0 }
+          if (ready && next >= HOLD_FR) { snapshot('front', box, eyeFrac, faceRatio); resetCountdown(); return 0 }
           return next
         })
-        setStatus('Front OK – giữ TRỰC DIỆN để chụp…')
       } else {
         setFrontHold(0)
+        if (countdownRef.current?.tag === 'front') resetCountdown()
       }
     }
 
-    // LEFT capture
+    // LEFT capture (non-mirrored video → yaw dương ≈ quay TRÁI)
     if (!hasCapturedRef.current.left) {
-      if (qSide && yaw <= -YAW_THR) {
+      if (qSide && yaw >= YAW_THR && isStable) {
+        const ready = ensureCountdown('left')
         setLeftHold(prev => {
           const next = prev + 1
-          if (next >= HOLD_FR) { snapshot('left', box, eyeFrac, faceRatio); return 0 }
+          if (ready && next >= HOLD_FR) { snapshot('left', box, eyeFrac, faceRatio); resetCountdown(); return 0 }
           return next
         })
-        setStatus('Left OK – giữ QUAY PHẢI để chụp…')
       } else {
         setLeftHold(0)
+        if (countdownRef.current?.tag === 'left') resetCountdown()
       }
     }
 
-    // RIGHT capture
+    // RIGHT capture (non-mirrored video → yaw âm ≈ quay PHẢI)
     if (!hasCapturedRef.current.right) {
-      if (qSide && yaw >= YAW_THR) {
+      if (qSide && yaw <= -YAW_THR && isStable) {
+        const ready = ensureCountdown('right')
         setRightHold(prev => {
           const next = prev + 1
-          if (next >= HOLD_FR) { snapshot('right', box, eyeFrac, faceRatio); return 0 }
+          if (ready && next >= HOLD_FR) { snapshot('right', box, eyeFrac, faceRatio); resetCountdown(); return 0 }
           return next
         })
-        setStatus('Right OK – giữ QUAY TRÁI để chụp…')
       } else {
         setRightHold(0)
+        if (countdownRef.current?.tag === 'right') resetCountdown()
       }
     }
 
-    if (!anyReady) {
-      setStatus('Vui lòng LẠI GẦN camera để ảnh rõ hơn')
+    // Single-line status only
+    let statusText = ''
+    const allDone = hasCapturedRef.current.front && hasCapturedRef.current.left && hasCapturedRef.current.right
+    if (allDone) {
+      statusText = 'ĐÃ CHỤP ĐỦ 3 ẢNH ✓'
+    } else if (qFront && !hasCapturedRef.current.front && Math.abs(yaw) <= FRONT_THR) {
+      statusText = countdownDisplay ? `Trực diện ổn định – chụp sau ${countdownDisplay}s` : 'Trực diện đạt – giữ TRỰC DIỆN để chụp…'
+    } else if (qSide && !hasCapturedRef.current.left && yaw >= YAW_THR) {
+      statusText = countdownDisplay ? `Nghiêng trái ổn định – chụp sau ${countdownDisplay}s` : 'Nghiêng trái đạt – giữ QUAY TRÁI để chụp…'
+    } else if (qSide && !hasCapturedRef.current.right && yaw <= -YAW_THR) {
+      statusText = countdownDisplay ? `Nghiêng phải ổn định – chụp sau ${countdownDisplay}s` : 'Nghiêng phải đạt – giữ QUAY PHẢI để chụp…'
+    } else {
+      statusText = 'Vui lòng LẠI GẦN camera để ảnh rõ hơn'
     }
+    setStatus(statusText)
   }, [currentAngle, qHold, frontHold, leftHold, rightHold, frontQualityLocked, baselineEye, baselineFace])
 
   // Resize overlay
@@ -732,7 +781,6 @@ export function MediaPipeCameraCapture({
                 muted 
                 className="absolute inset-0 w-full h-full object-cover"
                 style={{ 
-                  transform: 'scaleX(-1)',
                   objectFit: 'cover'
                 }}
               />
@@ -740,11 +788,17 @@ export function MediaPipeCameraCapture({
                 ref={overlayRef} 
                 className="absolute inset-0 w-full h-full pointer-events-none"
                 style={{ 
-                  transform: 'scaleX(-1)',
                   objectFit: 'cover'
                 }}
               />
               <canvas ref={frameCanvasRef} className="hidden" />
+              {countdownDisplay && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div className="text-white/70 text-6xl font-bold leading-none drop-shadow-[0_1px_3px_rgba(0,0,0,0.6)]">
+                    {countdownDisplay}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
