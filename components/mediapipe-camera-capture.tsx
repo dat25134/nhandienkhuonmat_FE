@@ -22,6 +22,7 @@ interface MediaPipeCameraCaptureProps {
   className?: string
   showMesh?: boolean
   meshStyle?: "detailed" | "simple" | "ultra-smooth"
+  resetKey?: number
 }
 
 interface CapturedImages {
@@ -37,6 +38,7 @@ export function MediaPipeCameraCapture({
   className = "",
   showMesh = true,
   meshStyle = "ultra-smooth",
+  resetKey = 0,
 }: MediaPipeCameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
@@ -54,6 +56,8 @@ export function MediaPipeCameraCapture({
   })
   const [meshEnabled] = useState(showMesh)
   const [currentMeshStyle] = useState(meshStyle)
+  const hasCapturedRef = useRef<{ front: boolean; left: boolean; right: boolean }>({ front: false, left: false, right: false })
+  const [pendingCapture, setPendingCapture] = useState<{ tag: "front" | "left" | "right"; data: string } | null>(null)
   
   // MediaPipe variables
   const meshRef = useRef<any>(null)
@@ -247,10 +251,27 @@ export function MediaPipeCameraCapture({
     return out.toDataURL('image/jpeg', 0.95)
   }
 
+  // Capture original raw frame from the video element (no crop, no mirror, no resize)
+  const captureFullFrame = (): string => {
+    if (!videoRef.current) return ""
+    const v = videoRef.current
+    const w = v.videoWidth
+    const h = v.videoHeight
+    if (!w || !h) return ""
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const ctx = c.getContext('2d')
+    if (!ctx) return ""
+    ctx.drawImage(v, 0, 0, w, h)
+    return c.toDataURL('image/png')
+  }
+
   const snapshot = (tag: "front" | "left" | "right", box: any, eyeFrac: number, faceRatio: number) => {
-    const data = cropFromFrame(box)
+    hasCapturedRef.current[tag] = true
+    const data = captureFullFrame()
     setCapturedImages(prev => ({ ...prev, [tag]: data }))
-    onCapture(data, tag)
+    setPendingCapture({ tag, data })
 
     if (tag === 'front') {
       if (!frontQualityLocked) {
@@ -265,6 +286,15 @@ export function MediaPipeCameraCapture({
       setHint('Đủ 3 ảnh. Kiểm tra preview rồi nhấn GỬI.')
     }
   }
+
+  // Defer notifying parent to avoid updating TrainingPage during child render
+  useEffect(() => {
+    if (pendingCapture) {
+      const { tag, data } = pendingCapture
+      const id = setTimeout(() => onCapture(data, tag), 0)
+      return () => clearTimeout(id)
+    }
+  }, [pendingCapture, onCapture])
 
   // MediaPipe results handler
   const onResults = useCallback((results: any) => {
@@ -501,81 +531,73 @@ export function MediaPipeCameraCapture({
       h: box.h
     }
 
-    // Quality thresholds
-    let proxThr = (currentAngle === 'front') ? PROX_FRONT : PROX_SIDE
-    let faceThr = (currentAngle === 'front') ? FACE_FRONT : FACE_SIDE
-    
-    if (frontQualityLocked && currentAngle !== 'front') {
-      proxThr = Math.min(proxThr, baselineEye * 0.70)
-      faceThr = Math.min(faceThr, baselineFace * 0.75)
+    // Order-free quality thresholds and capture
+    let proxFront = PROX_FRONT
+    let faceFront = FACE_FRONT
+    let proxSide = PROX_SIDE
+    let faceSide = FACE_SIDE
+    if (frontQualityLocked) {
+      proxSide = Math.min(proxSide, baselineEye * 0.70)
+      faceSide = Math.min(faceSide, baselineFace * 0.75)
     }
+    if (proxFront > 0.25) proxFront = 0.25
+    if (faceFront > 0.20) faceFront = 0.20
+    if (proxSide > 0.25) proxSide = 0.25
+    if (faceSide > 0.20) faceSide = 0.20
 
-    // Fallback: Đảm bảo ngưỡng không quá cao
-    if (proxThr > 0.25) proxThr = 0.25
-    if (faceThr > 0.20) faceThr = 0.20
+    const qFront = (eyeFrac >= proxFront) && (faceRatio >= faceFront)
+    const qSide = (eyeFrac >= proxSide) && (faceRatio >= faceSide)
 
-    const need = (currentAngle === 'front') ? QHOLD_FRONT : QHOLD_SIDE
-    const qNow = (eyeFrac >= proxThr) && (faceRatio >= faceThr)
-    const newQHold = qNow ? qHold + 1 : 0
-    setQHold(newQHold)
-
-    // Debug log chi tiết để kiểm tra QHold
-    
-
-    // Draw guidance border
+    // Border indicator
+    const anyReady = qFront || qSide
     ctx.lineWidth = 2
-    ctx.strokeStyle = (newQHold >= need) ? 'rgba(34,197,94,0.95)' : 'rgba(245,158,11,0.95)'
+    ctx.strokeStyle = anyReady ? 'rgba(34,197,94,0.95)' : 'rgba(245,158,11,0.95)'
     ctx.strokeRect(adjustedBox.x, adjustedBox.y, adjustedBox.w, adjustedBox.h)
 
-    // Auto capture logic
-    if (newQHold >= need) {
-      if (currentAngle === 'front') {
-        if (Math.abs(yaw) <= FRONT_THR) {
-          const newFrontHold = frontHold + 1
-          setFrontHold(newFrontHold)
-          if (newFrontHold >= HOLD_FR) {
-            snapshot('front', box, eyeFrac, faceRatio)
-          }
-        } else {
-          setFrontHold(0)
-        }
-        setStatus('Chất lượng OK – giữ TRỰC DIỆN để chụp…')
-      } else if (currentAngle === 'left') {
-        if (yaw <= -YAW_THR) {
-          const newLeftHold = leftHold + 1
-          setLeftHold(newLeftHold)
-          if (newLeftHold >= HOLD_FR) {
-            snapshot('left', box, eyeFrac, faceRatio)
-          }
-        } else {
-          setLeftHold(0)
-        }
-        setStatus('Chất lượng OK – giữ QUAY PHẢI để chụp…')
-      } else if (currentAngle === 'right') {
-        if (yaw >= YAW_THR) {
-          const newRightHold = rightHold + 1
-          setRightHold(newRightHold)
-          if (newRightHold >= HOLD_FR) {
-            snapshot('right', box, eyeFrac, faceRatio)
-          }
-        } else {
-          setRightHold(0)
-        }
-        setStatus('Chất lượng OK – giữ QUAY TRÁI để chụp…')
+    // FRONT capture
+    if (!hasCapturedRef.current.front) {
+      if (qFront && Math.abs(yaw) <= FRONT_THR) {
+        setFrontHold(prev => {
+          const next = prev + 1
+          if (next >= HOLD_FR) { snapshot('front', box, eyeFrac, faceRatio); return 0 }
+          return next
+        })
+        setStatus('Front OK – giữ TRỰC DIỆN để chụp…')
+      } else {
+        setFrontHold(0)
       }
-    } else {
-      setFrontHold(0)
-      setLeftHold(0)
-      setRightHold(0)
+    }
+
+    // LEFT capture
+    if (!hasCapturedRef.current.left) {
+      if (qSide && yaw <= -YAW_THR) {
+        setLeftHold(prev => {
+          const next = prev + 1
+          if (next >= HOLD_FR) { snapshot('left', box, eyeFrac, faceRatio); return 0 }
+          return next
+        })
+        setStatus('Left OK – giữ QUAY PHẢI để chụp…')
+      } else {
+        setLeftHold(0)
+      }
+    }
+
+    // RIGHT capture
+    if (!hasCapturedRef.current.right) {
+      if (qSide && yaw >= YAW_THR) {
+        setRightHold(prev => {
+          const next = prev + 1
+          if (next >= HOLD_FR) { snapshot('right', box, eyeFrac, faceRatio); return 0 }
+          return next
+        })
+        setStatus('Right OK – giữ QUAY TRÁI để chụp…')
+      } else {
+        setRightHold(0)
+      }
+    }
+
+    if (!anyReady) {
       setStatus('Vui lòng LẠI GẦN camera để ảnh rõ hơn')
-      
-      if (currentAngle === 'front') {
-        setHint('Nhìn TRỰC DIỆN & lại gần đến khi viền xanh (ngưỡng tối ưu)…')
-      } else if (currentAngle === 'left') {
-        setHint('QUAY PHẢI & lại gần một chút đến khi viền xanh…')
-      } else if (currentAngle === 'right') {
-        setHint('QUAY TRÁI & lại gần một chút đến khi viền xanh…')
-      }
     }
   }, [currentAngle, qHold, frontHold, leftHold, rightHold, frontQualityLocked, baselineEye, baselineFace])
 
@@ -658,6 +680,18 @@ export function MediaPipeCameraCapture({
     setLeftHold(0)
     setRightHold(0)
   }, [currentAngle])
+
+  // Hard reset when parent requests (via resetKey)
+  useEffect(() => {
+    setCapturedImages({ front: "", left: "", right: "" })
+    hasCapturedRef.current = { front: false, left: false, right: false }
+    setQHold(0)
+    setFrontHold(0)
+    setLeftHold(0)
+    setRightHold(0)
+    setStatus('Bắt đầu chụp lại – giữ tư thế đến khi viền xanh')
+    setHint('Nhìn TRỰC DIỆN trước, sau đó quay trái/phải bất kỳ')
+  }, [resetKey])
 
   const getStatusColor = () => {
     if (error) return "destructive"

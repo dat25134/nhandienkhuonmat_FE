@@ -36,6 +36,7 @@ interface DelegateInfo {
 export default function TrainingPage() {
   const [currentStep, setCurrentStep] = useState(0)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [resetToken, setResetToken] = useState(0)
   const [delegateInfo, setDelegateInfo] = useState<DelegateInfo>({
     name: "",
     organization: "",
@@ -73,14 +74,16 @@ export default function TrainingPage() {
   const progress = (completedSteps / trainingSteps.length) * 100
 
   const handleCapture = async (imageData: string, angle: "front" | "left" | "right") => {
+    // Chỉ xử lý nếu góc này chưa completed để tránh nhấp nháy
+    const stepIndex = trainingSteps.findIndex(step => step.angle === angle)
+    if (stepIndex === -1 || trainingSteps[stepIndex]?.completed) return
     setIsProcessing(true)
 
     try {
       // Simulate processing time
       await new Promise((resolve) => setTimeout(resolve, 1000))
 
-      // Find the step by angle
-      const stepIndex = trainingSteps.findIndex(step => step.angle === angle)
+      // Find the step by angle (double-check after delay)
       if (stepIndex !== -1) {
         const updatedSteps = [...trainingSteps]
         updatedSteps[stepIndex] = {
@@ -179,6 +182,12 @@ export default function TrainingPage() {
     }
     setTrainingSteps(updatedSteps)
     setCurrentStep(stepIndex)
+  }
+
+  const retakeAllPhotos = () => {
+    setTrainingSteps(steps => steps.map(s => ({ ...s, completed:false, imageData: undefined })))
+    setCurrentStep(0)
+    setResetToken(t => t + 1)
   }
 
   if (showSuccess) {
@@ -288,8 +297,7 @@ export default function TrainingPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
           {/* Camera Section */}
           <div className="space-y-4">
-            {!allPhotosCompleted && (
-              <Card>
+            <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Camera className="h-5 w-5" />
@@ -304,6 +312,7 @@ export default function TrainingPage() {
                     isCapturing={isProcessing}
                     showMesh={true}
                     meshStyle="ultra-smooth"
+                    resetKey={resetToken}
                   />
                   <div className="flex justify-between mt-4">
                     <Button
@@ -327,13 +336,16 @@ export default function TrainingPage() {
                   </div>
                 </CardContent>
               </Card>
-            )}
 
             {/* Completed Photos Preview */}
             {completedSteps > 0 && (
               <Card>
-                <CardHeader>
+                <CardHeader className="flex items-center justify-between">
                   <CardTitle>Ảnh đã chụp</CardTitle>
+                  <Button variant="outline" size="sm" onClick={retakeAllPhotos} className="bg-transparent">
+                    <RotateCcw className="h-3 w-3 mr-2" />
+                    Chụp lại tất cả
+                  </Button>
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-3 gap-2">
