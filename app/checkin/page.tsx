@@ -1,23 +1,27 @@
 "use client"
 
 import { useState } from "react"
-import { MediaPipeCameraCapture } from "@/components/mediapipe-camera-capture"
+import { CheckinCameraCapture } from "@/components/checkin-camera-capture"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { CheckCircle, Clock, AlertCircle, User, Calendar } from "lucide-react"
+import { apiFetch, joinUrl } from "@/lib/api"
+
+interface Delegate {
+  id: string
+  name: string
+  organization: string
+  position: string
+  avatar?: string
+  confidence?: number
+  message: string
+}
 
 interface RecognitionResult {
   success: boolean
-  delegate?: {
-    id: string
-    name: string
-    organization: string
-    position: string
-    avatar?: string
-  }
-  confidence?: number
+  delegates: Delegate[]
   message: string
 }
 
@@ -26,26 +30,96 @@ export default function CheckinPage() {
   const [result, setResult] = useState<RecognitionResult | null>(null)
   const [showWelcome, setShowWelcome] = useState(false)
 
-  const handleCapture = async (imageData: string, angle: "front" | "left" | "right") => {
+  const handleCapture = async (imageData: string) => {
     setIsProcessing(true)
     setResult(null)
 
     try {
-      // TEMP: Block API calls and log payload for inspection
       const payload = {
-        angle,
         timestamp: new Date().toISOString(),
-        imageBytes: imageData?.length || 0,
+        images: [imageData],
       }
-      // eslint-disable-next-line no-console
-      console.log("[CHECKIN] Payload to /api/recognize (blocked):", payload)
-      // Optionally, you can uncomment below to test a single mock result
-      // setResult({ success: true, delegate: { id: "DEMO", name: "Demo", organization: "", position: "" }, confidence: 0.9, message: "Demo" })
+      const res = await apiFetch("/api/recognize/multi", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      })
+      // Check for HTTP errors first
+      if (!res.ok) {
+        let errorMessage = `Lỗi nhận diện (${res.status})`
+        try {
+          const errorData = await res.json()
+          if (errorData?.error?.message) {
+            errorMessage = errorData.error.message
+          } else if (errorData?.message) {
+            errorMessage = errorData.message
+          }
+        } catch (parseError) {
+          // If can't parse JSON, use default message
+        }
+        setResult({
+          success: false,
+          delegates: [],
+          message: errorMessage,
+        })
+        setShowWelcome(false)
+        return
+      }
+
+      const data = await res.json()
+      
+      // Backend response structure: {count: number, faces: [{...}], recognized: boolean}
+      const faces = data?.faces || []
+      const isRecognized = Boolean(data?.recognized)
+      
+      if (isRecognized && faces.length > 0) {
+        const delegates = faces.map((face: any) => ({
+          id: String(face?.user_id ?? ""),
+          name: String(face?.name ?? "Khách"),
+          organization: String(face?.company ?? ""),
+          position: String(face?.position ?? ""),
+          avatar: face?.avatar ? joinUrl(face.avatar) : undefined,
+          confidence: typeof face?.distance === 'number' ? (1 - face.distance) : undefined,
+          message: String(face?.message ?? "Đã nhận diện thành công"),
+        }))
+        
+        setResult({
+          success: true,
+          delegates,
+          message: `Đã nhận diện ${delegates.length} đại biểu`,
+        })
+        setShowWelcome(true)
+      } else {
+        setResult({
+          success: false,
+          delegates: [],
+          message: "Không nhận diện được. Vui lòng thử lại.",
+        })
+        setShowWelcome(false)
+      }
     } catch (error) {
       console.error("Recognition error:", error)
+      let errorMessage = "Có lỗi xảy ra trong quá trình nhận diện. Vui lòng thử lại."
+      
+      // Handle different types of errors
+      if (error instanceof Error) {
+        if (error.message.includes('fetch')) {
+          errorMessage = 'Không thể kết nối đến server. Vui lòng kiểm tra kết nối mạng.'
+        } else if (error.message.includes('timeout')) {
+          errorMessage = 'Request timeout. Vui lòng thử lại.'
+        } else if (error.message.includes('NetworkError')) {
+          errorMessage = 'Lỗi mạng. Vui lòng kiểm tra kết nối internet.'
+        } else {
+          errorMessage = error.message
+        }
+      }
+      
       setResult({
         success: false,
-        message: "Có lỗi xảy ra trong quá trình nhận diện. Vui lòng thử lại.",
+        delegates: [],
+        message: errorMessage,
       })
     } finally {
       setIsProcessing(false)
@@ -77,14 +151,14 @@ export default function CheckinPage() {
               <CardDescription>Đặt khuôn mặt vào khung hình. Hệ thống sẽ quét liên tục và tự động gửi ảnh về backend để nhận diện.</CardDescription>
               </CardHeader>
               <CardContent>
-                <MediaPipeCameraCapture 
-                  onCapture={handleCapture} 
-                  currentAngle="front"
+                <CheckinCameraCapture 
+                  onCapture={handleCapture}
                   isCapturing={isProcessing}
-                  showMesh={true}
-                  meshStyle="ultra-smooth"
-                  mode="checkin"
-                  minIntervalMs={1200}
+                  minIntervalMs={800}
+                  cooldownMs={1200}
+                  absentFramesToReset={20}
+                  minEyeFrac={0.06}
+                  minFaceRatio={0.035}
                 />
               </CardContent>
             </Card>
@@ -100,7 +174,7 @@ export default function CheckinPage() {
 
           {/* Results Section */}
           <div className="space-y-4">
-            {showWelcome && result?.success && result.delegate && (
+            {showWelcome && result?.success && result.delegates && result.delegates.length > 0 && (
               <Card className="border-green-200 bg-green-50">
                 <CardHeader className="text-center">
                   <div className="mx-auto mb-4">
@@ -109,29 +183,43 @@ export default function CheckinPage() {
                       Check-in thành công
                     </Badge>
                   </div>
-                  <CardTitle className="text-2xl text-green-800">Chào mừng!</CardTitle>
+                  <CardTitle className="text-2xl text-green-800">
+                    {result.delegates.length === 1 ? "Chào mừng!" : `Chào mừng ${result.delegates.length} đại biểu!`}
+                  </CardTitle>
                 </CardHeader>
-                <CardContent className="text-center space-y-4">
-                  <div className="flex justify-center">
-                    <img
-                      src={result.delegate.avatar || "/placeholder.svg"}
-                      alt={result.delegate.name}
-                      className="w-24 h-24 rounded-full object-cover border-4 border-green-200"
-                    />
-                  </div>
-                  <div>
-                    <h3 className="text-xl font-semibold text-green-800">{result.delegate.name}</h3>
-                    <p className="text-green-600">{result.delegate.position}</p>
-                    <p className="text-green-600">{result.delegate.organization}</p>
-                  </div>
-                  <div className="flex items-center justify-center gap-2 text-sm text-green-600">
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-center gap-2 text-sm text-green-600 mb-4">
                     <Calendar className="h-4 w-4" />
                     <span>Check-in lúc: {new Date().toLocaleString("vi-VN")}</span>
                   </div>
-                  <p className="text-green-700 font-medium">{result.message}</p>
-                  {result.confidence && (
-                    <p className="text-sm text-green-600">Độ chính xác: {Math.round(result.confidence * 100)}%</p>
-                  )}
+                  
+                  {/* Display multiple delegates */}
+                  <div className="space-y-4">
+                    {result.delegates.map((delegate, index) => (
+                      <div key={delegate.id} className="text-center space-y-3 p-4 bg-white/50 rounded-lg">
+                        <div className="flex justify-center">
+                          <img
+                            src={delegate.avatar || "/placeholder.svg"}
+                            alt={delegate.name}
+                            className="w-20 h-20 rounded-full object-cover border-4 border-green-200"
+                          />
+                        </div>
+                        <div>
+                          <h3 className="text-lg font-semibold text-green-800">{delegate.name}</h3>
+                          <p className="text-green-600">{delegate.position}</p>
+                          <p className="text-green-600">{delegate.organization}</p>
+                        </div>
+                        {delegate.confidence && (
+                          <p className="text-sm text-green-600">Độ chính xác: {Math.round(delegate.confidence * 100)}%</p>
+                        )}
+                        {delegate.message && (
+                          <p className="text-sm text-green-700 italic">"{delegate.message}"</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  
+                  <p className="text-green-700 font-medium text-center">{result.message}</p>
                 </CardContent>
               </Card>
             )}

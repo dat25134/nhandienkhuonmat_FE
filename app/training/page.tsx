@@ -3,6 +3,7 @@
 import type React from "react"
 
 import { useState } from "react"
+import { apiFetch } from "@/lib/api"
 import { MediaPipeCameraCapture } from "@/components/mediapipe-camera-capture"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -36,6 +37,12 @@ interface DelegateInfo {
 export default function TrainingPage() {
   const [currentStep, setCurrentStep] = useState(0)
   const [isProcessing, setIsProcessing] = useState(false)
+  const [toasts, setToasts] = useState<{ id: number; type: 'success' | 'error'; message: string }[]>([])
+  const pushToast = (type: 'success' | 'error', message: string, ttlMs = 4000) => {
+    const id = Date.now() + Math.random()
+    setToasts((t) => [...t, { id, type, message }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ttlMs)
+  }
   const [resetToken, setResetToken] = useState(0)
   const [delegateInfo, setDelegateInfo] = useState<DelegateInfo>({
     name: "",
@@ -135,19 +142,49 @@ export default function TrainingPage() {
       }
 
       // In real implementation, send to Python backend
-      await fetch("/api/training", {
+      const res = await apiFetch("/api/training", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(trainingData),
       })
+      if (!res.ok) {
+        let errorMessage = `Lỗi lưu training (${res.status})`
+        try {
+          const errorData = await res.json()
+          if (errorData?.error?.message) {
+            errorMessage = errorData.error.message
+          } else if (errorData?.message) {
+            errorMessage = errorData.message
+          }
+        } catch (parseError) {
+          // If can't parse JSON, use default message
+        }
+        pushToast('error', errorMessage, 5000)
+        return
+      }
 
       await new Promise((resolve) => setTimeout(resolve, 2000))
 
       setShowSuccess(true)
+      pushToast('success', 'Lưu training thành công', 5000)
     } catch (error) {
       console.error("Training submission error:", error)
+      let errorMessage = 'Có lỗi khi lưu training. Vui lòng thử lại.'
+      
+      // Handle different types of errors
+      if (error instanceof Error) {
+        if (error.message.includes('fetch')) {
+          errorMessage = 'Không thể kết nối đến server. Vui lòng kiểm tra kết nối mạng.'
+        } else if (error.message.includes('timeout')) {
+          errorMessage = 'Request timeout. Vui lòng thử lại.'
+        } else {
+          errorMessage = error.message
+        }
+      }
+      
+      pushToast('error', errorMessage, 5000)
     } finally {
       setIsProcessing(false)
     }
@@ -240,6 +277,14 @@ export default function TrainingPage() {
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="max-w-6xl mx-auto">
+        {/* Toasts (top-right) */}
+        <div className="pointer-events-none fixed top-4 right-4 z-50 space-y-2">
+          {toasts.map((t) => (
+            <div key={t.id} className={`pointer-events-auto rounded-md border px-3 py-2 shadow-md text-sm ${t.type === 'error' ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>
+              {t.message}
+            </div>
+          ))}
+        </div>
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-foreground mb-2">Training hệ thống nhận diện</h1>
           <p className="text-muted-foreground">

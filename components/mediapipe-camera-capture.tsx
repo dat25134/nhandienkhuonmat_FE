@@ -276,6 +276,7 @@ export function MediaPipeCameraCapture({
     c.height = h
     const ctx = c.getContext('2d')
     if (!ctx) return ""
+    // Capture directly from video element, not from MediaPipe results
     ctx.drawImage(v, 0, 0, w, h)
     return c.toDataURL('image/png')
   }
