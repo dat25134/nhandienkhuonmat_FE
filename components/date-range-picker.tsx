@@ -48,6 +48,7 @@ export function DatePickerWithRange({ className, date, setDate }: DatePickerWith
             selected={date}
             onSelect={setDate}
             numberOfMonths={2}
+            className="min-w-[540px]"
           />
         </PopoverContent>
       </Popover>
